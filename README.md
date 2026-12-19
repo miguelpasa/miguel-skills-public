@@ -48,6 +48,54 @@ Personal collection of [Agent Skills](https://agentskills.io/specification): eac
 | `load-animation-mcps` | Safely configures animation/browser MCP servers across harnesses |
 | `hello-world` | Minimal smoke test checking that skills load *(skipped by default install)* |
 
+## When to use each skill
+
+### Delivery & Codebase
+
+| When to use it | Skill |
+|----------------|-------|
+| You just have an idea and don't know all the details yet, or need a spec and vertical-slice tickets before coding | `spec-interview` |
+| You want to pick up and finish a ticket, issue, story, or Epic end-to-end — from plan to merged PR | `work-item-loop` |
+| You're new to a repo and want to learn its real conventions, or generate/refresh its `AGENTS.md` / `CLAUDE.md` | `repo-standards` |
+| You want a clear diagram of how a codebase, module, or request flow actually works instead of a wall of text | `diagram-codebase` |
+| You're switching chats/agents, about to compact context, or picking up work someone else paused | `context-handoff` |
+
+### Verification, Debugging & Review
+
+| When to use it | Skill |
+|----------------|-------|
+| Something is broken, crashing, flaky, slow, or used to work — and you want the real root cause, not a band-aid | `root-cause-debug` |
+| You want a PR, branch, commit range, or local diff reviewed for spec fit, blast radius, and code health | `code-review` |
+| You're checking auth, permissions, data access, or secrets before launching — or asking "is this secure?" | `security-review` |
+| You changed a prompt, model, RAG pipeline, or agent and want real proof of whether it got better or worse | `eval-loop` |
+| A page or component works but looks rough, cramped, or janky, and you want visual + animation polish | `ui-polish` |
+
+### AI & Agent Engineering
+
+| When to use it | Skill |
+|----------------|-------|
+| You want to wrap an API, CLI, or internal system as an MCP server agents can call reliably | `build-mcp` |
+| You're about to let an agent run unattended or touch real data, and want to audit what stops it if it goes wrong | `agent-boundary-audit` |
+| You want to pick the cheapest model that still does the job, cut token spend, or see if a local model fits your hardware | `model-router` |
+| You want to automate a recurring, predictable job with AI handling just the fuzzy step (not a free-roaming agent) | `workflow-glue` |
+| You saw a repo, tool, library, MCP server, or service online and want to know if it's actually worth adopting | `tool-scout` |
+
+### Communication
+
+| When to use it | Skill |
+|----------------|-------|
+| You want your agent's own replies to be shorter, clearer, more direct, and honest about what it doesn't know | `clear-response` |
+| You already wrote a draft, email, README, or post and want it edited to sound human instead of AI-generated | `un-slop` |
+
+### Collection & Setup
+
+| When to use it | Skill |
+|----------------|-------|
+| You want to create a brand-new skill or import one into this collection | `add-skill` |
+| You want to validate, audit, clean up, or repackage a folder of skills | `skill-check` |
+| You want to install browser, docs, and animation MCP servers into your agent harness | `load-animation-mcps` |
+| You just installed the collection and want a quick sanity check that skills are loading | `hello-world` |
+
 ## Install
 
 Clone the repository, then run `install.py` (use `python` or `py -3` on Windows where `python3` may trigger the Microsoft Store stub):
