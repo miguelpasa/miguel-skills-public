@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+deploy.json
+.DS_Store
+Thumbs.db

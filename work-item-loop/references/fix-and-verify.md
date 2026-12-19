@@ -11,8 +11,10 @@ this loop. Out-of-scope pre-existing issues are reported, not fixed, unless the 
      integration or E2E test, and explain why.
    - Never claim an unverified regression.
 2. **Find the root cause before changing anything.** Read the whole error, check what
-   changed recently, trace the bad value or behavior back to where it starts, and state
-   one hypothesis: "X causes this because Y".
+   changed recently, and trace the bad value or behavior back to where it starts. For
+   any **non-trivial, flaky, or multi-boundary bug**, use `root-cause-debug` (rank 3–5
+   falsifiable hypotheses to avoid single-idea anchoring; keep `[DEBUG-*]` probes clean
+   with `scan-probes`).
 3. **Fix** that cause, not the symptom, one change at a time. Run the regression and
    affected tests; confirm the regression now passes and related behavior is intact.
    - If the test was written or changed after the fix, remove only your fix, confirm the

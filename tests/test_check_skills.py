@@ -33,10 +33,10 @@ class Case(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def write(self, relative, text):
+    def write(self, relative, text, newline="\n"):
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline=newline)
         return path
 
     def skill(self, name="demo", body="Body.\n", header=None):
@@ -149,6 +149,16 @@ class Contents(Case):
         self.write("demo/references/yes.md", "ok\n")
         self.assertClean()
 
+    def test_missing_reference_in_command_and_fence(self):
+        self.skill(body="Run `python3 scripts/nope.py --flag`.\n")
+        self.assertFinding("ERROR", "missing file 'scripts/nope.py'")
+
+        self.skill(body="```bash\npython3 scripts/nope2.py --flag\n```\n")
+        self.assertFinding("ERROR", "missing file 'scripts/nope2.py'")
+
+        self.skill(body="See `other-skill/references/nope.md`.\n")
+        self.assertClean()
+
 
 class Packages(Case):
     def lookups(self, body):
@@ -239,6 +249,23 @@ class Packaging(Case):
         self.write("gone.skill", "x")
         self.assertFinding("WARN", "no source folder")
 
+    def test_crlf_on_disk_matches_lf_package(self):
+        skill = self.skill()
+        self.run_check("--package")
+        first = (self.root / "demo.skill").read_bytes()
+        self.write("demo/SKILL.md", HEADER.format(name="demo") + "Body.\n", newline="\r\n")
+        self.assertEqual(check_skills.package_state(skill)[1], "current")
+        self.assertClean()
+        self.assertEqual((self.root / "demo.skill").read_bytes(), first)
+
+    def test_missing_package_in_packaged_collection(self):
+        self.skill("one")
+        self.write("install.py", "")
+        self.write("README.md", "| `one` | x |\n| `two` | y |\n")
+        self.run_check("--package")
+        self.skill("two")
+        self.assertFinding("ERROR", "package is missing")
+
 
 class Collection(Case):
     def collection(self, *rows):
@@ -267,6 +294,90 @@ class Collection(Case):
         shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         self.root = copy
         self.assertClean()
+
+    def test_non_utf8_file_warns_and_still_scans_secrets(self):
+        token = "gho_" + "b2" * 18
+        self.skill()
+        (self.root / "demo/bad.txt").write_bytes(b"\xff\xfe" + f"\n{token}\n".encode())
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("not valid UTF-8", output)
+        self.assertIn("secret", output)
+        self.assertNotIn(token, output)
+
+    def test_broadened_secret_patterns(self):
+        for prefix, tail in (
+            ("glpat-", "a" * 22),
+            ("xoxb-", "1234567890-abc"),
+            ("AIza", "0" * 35),
+            ("sk_live_", "9" * 24),
+        ):
+            with self.subTest(prefix=prefix):
+                self.skill(body=f"{prefix}{tail}\n")
+                self.assertFinding("ERROR", "secret")
+
+    def test_pinned_npm_and_multiline_uvx(self):
+        body = (
+            'Run `npx -y @scope/pkg@1.2.3` and `npx plain@2.0.0`.\n'
+            '{\n  "command": "uvx",\n  "args": ["demo-pkg==2026.1.1"]\n}\n'
+        )
+        self.skill(body=body)
+        with mock.patch.object(check_skills, "lookup", return_value=None) as lookup:
+            self.run_check("--online")
+        found = sorted(call.args for call in lookup.call_args_list)
+        self.assertEqual(
+            found,
+            [("PyPI", "demo-pkg==2026.1.1"), ("npm", "@scope/pkg@1.2.3"), ("npm", "plain@2.0.0")],
+        )
+
+    def test_single_skill_folder_prints_name_not_dot(self):
+        skill = self.skill("solo")
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", ["check_skills.py", str(skill)]):
+            with contextlib.redirect_stdout(output):
+                code = check_skills.main()
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertTrue(output.getvalue().startswith("solo"), output.getvalue())
+
+    def test_nested_fence_and_asymmetric_quotes(self):
+        header = '---\nname: demo\ndescription: Use when user says "hi"\n---\n'
+        body = "````md\n```bash\npython3 scripts/missing.py\n```\n````\n"
+        self.skill(header=header, body=body)
+        meta = check_skills.frontmatter(header + body)
+        self.assertEqual(meta["description"], 'Use when user says "hi"')
+        self.assertFinding("ERROR", "missing file 'scripts/missing.py'")
+
+    def test_script_executable_bit_in_package(self):
+        self.skill()
+        self.write("demo/scripts/run.py", "print(1)\n")
+        self.assertClean("--package")
+        with zipfile.ZipFile(self.root / "demo.skill") as zf:
+            attrs = {i.filename: (i.external_attr >> 16) & 0o777 for i in zf.infolist()}
+        self.assertEqual(attrs["demo/scripts/run.py"], 0o755)
+        self.assertEqual(attrs["demo/SKILL.md"], 0o644)
+
+    def test_dry_run_and_json_output(self):
+        self.skill()
+        code, out = self.run_check("--package", "--dry-run", "--json")
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["skill_count"], 1)
+        self.assertEqual(payload["errors"], 0)
+        self.assertFalse((self.root / "demo.skill").exists())
+
+    def test_scoped_readme_skill_table_ignores_other_tables(self):
+        self.skill("demo")
+        self.write("install.py", "")
+        self.write(
+            "README.md",
+            "| Skill | What it does |\n|---|---|\n| `demo` | ok |\n\n"
+            "| Tool | Notes |\n|---|---|\n| `not-a-skill` | info |\n",
+        )
+        self.assertClean()
+
+    def test_oversized_skill_md_warns(self):
+        self.skill(body="Line.\n" * 305)
+        self.assertFinding("WARN", "300")
 
 
 if __name__ == "__main__":

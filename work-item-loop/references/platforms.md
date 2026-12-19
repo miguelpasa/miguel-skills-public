@@ -5,13 +5,18 @@ of the detected platform. Prefer an authenticated MCP connector if one is availa
 otherwise the CLI. If a flag below fails, check `--help` for the installed version rather
 than guessing. If no tool is authenticated, report it and stop.
 
+> **Shell note (Windows PowerShell 5.1):** examples below use POSIX quoting (`$(...)` and
+> single-quoted multi-line args). On PowerShell, capture command output in a variable
+> (`$me = jira me`) and pass GraphQL/JSON bodies via a temporary file (`-F query=@q.graphql`)
+> instead of inline single quotes.
+
 ## Detection
 
 | Signal | Platform |
 |---|---|
 | remote or URL on `github.com` (or GHE host), item `#123` | GitHub (`gh`) |
 | remote or URL on `gitlab.com` / self-hosted GitLab, item `#123` | GitLab (`glab`) |
-| key like `PROJ-123`, URL `*.atlassian.net/browse/…` | Jira (Atlassian MCP or `jira` CLI) — code host detected separately from the remote |
+| key like `PROJ-123`, URL `*.atlassian.net/browse/…` | Jira (Atlassian MCP or [`ankitpokhrel/jira-cli`](https://github.com/ankitpokhrel/jira-cli) — note `go-jira` and `acli` use different flags) |
 | remote/URL on `dev.azure.com` or `*.visualstudio.com`, numeric work item id | Azure DevOps (`az boards`, `az repos`) |
 
 Tracker and code host can differ (e.g. Jira + GitHub). Use the tracker table for item
@@ -19,7 +24,7 @@ actions and the code-host table for branch/PR actions.
 
 ## Tracker actions
 
-| Action | GitHub | GitLab | Jira (`jira` CLI) | Azure DevOps |
+| Action | GitHub | GitLab | Jira (`ankitpokhrel/jira-cli`) | Azure DevOps |
 |---|---|---|---|---|
 | List my open items | `gh issue list --assignee @me --state open --limit 1000` | `glab issue list --assignee=@me --per-page 100` (repeat with `--page`) | `jira issue list -a"$(jira me)" -s~Done` | `az boards query --wiql "SELECT [System.Id],[System.Title] FROM workitems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed','Done','Removed')"` |
 | View item + comments | `gh issue view N --json title,body,state,labels,assignees,comments` | `glab issue view N --comments` | `jira issue view KEY --comments 50` | `az boards work-item show --id N` (comments via `az devops invoke --area wit --resource comments`) |
@@ -42,10 +47,10 @@ actions and the code-host table for branch/PR actions.
 | Request AI review | `gh pr edit N --add-reviewer @copilot` (or `gh api -X POST repos/{owner}/{repo}/pulls/N/requested_reviewers -f 'reviewers[]=copilot-pull-request-reviewer[bot]'`); CodeRabbit: comment `@coderabbitai review` | assign GitLab Duo as reviewer: `glab mr update N --reviewer GitLabDuo` (or comment `/assign_reviewer @GitLabDuo`) | no native AI reviewer — use the repo's configured bot if any, else self-review |
 | Verify request recorded | `gh pr view N --json reviewRequests,reviews` | `glab mr view N -F json` (`reviewers`) | `az repos pr reviewer list --id N` |
 | Read all findings | `gh pr view N --json reviews,comments` + review threads GraphQL query (below) | `glab api --paginate projects/:id/merge_requests/N/discussions` | `az devops invoke --area git --resource pullRequestThreads` |
-| Reply to thread | `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/ID/replies -f body=…` | `glab api -X POST projects/:id/merge_requests/N/discussions/D/notes -f body=…` | `az devops invoke` (thread comments, POST) |
-| Resolve thread | GraphQL `resolveReviewThread(input:{threadId:…})` | `glab api -X PUT "projects/:id/merge_requests/N/discussions/D?resolved=true"` | set thread `status` to `fixed`/`closed` via `az devops invoke` (PATCH) |
+| Reply to thread | `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/REST_DB_ID/replies -f body=…` (use REST `databaseId`, **not** GraphQL node `id`) | `glab api -X POST projects/:id/merge_requests/N/discussions/D/notes -f body=…` | `az devops invoke` (thread comments, POST) |
+| Resolve thread | GraphQL `resolveReviewThread(input:{threadId: GRAPHQL_NODE_ID})` | `glab api -X PUT "projects/:id/merge_requests/N/discussions/D?resolved=true"` | set thread `status` to `fixed`/`closed` via `az devops invoke` (PATCH) |
 | Head commit | `gh pr view N --json headRefOid` | `glab mr view N -F json` (`sha`) | `az repos pr show --id N --query lastMergeSourceCommit.commitId` |
-| Merge (after approval) | `gh pr merge N --squash --match-head-commit SHA` (or `--merge` / `--rebase`) | `glab mr merge N --sha SHA --auto-merge=false --yes` (add `--squash` or `--rebase` per repo) | confirm the head commit, then `az repos pr update --id N --status completed --transition-work-items true` |
+| Merge (after approval) | `gh pr merge N --squash --match-head-commit SHA` (or `--merge` / `--rebase`) | `glab mr merge N --sha SHA --auto-merge=false --yes` (add `--squash` or `--rebase` per repo) | Re-check `lastMergeSourceCommit.commitId` immediately before `az repos pr update --id N --status completed --transition-work-items true` — note Azure DevOps CLI lacks atomic SHA pinning, so re-verify commit after completion and report if a race occurred |
 | CI status | `gh pr checks N` | `glab ci status` / `glab mr view N -F json` (`head_pipeline`) | `az repos pr policy list --id N` |
 | Mergeability | `gh pr view N --json mergeable,mergeStateStatus` | `glab mr view N -F json` (`detailed_merge_status`) | `az repos pr show --id N --query mergeStatus` |
 
@@ -53,8 +58,8 @@ actions and the code-host table for branch/PR actions.
 
 Both return one page at a time. Do not act on a partial list.
 
-**GitHub review threads** (`--paginate` follows the pages). `id` resolves a thread,
-`databaseId` of its first comment is the `ID` for replying:
+**GitHub review threads** (`--paginate` follows the pages). GraphQL `id` resolves a
+thread; **`databaseId`** of its first comment is the `REST_DB_ID` for replying:
 
 ```
 gh api graphql --paginate -f owner=OWNER -f repo=REPO -F pr=N -f query='
@@ -68,12 +73,20 @@ query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){
 
 An `author.__typename` of `Bot` marks an automated reviewer.
 
-**GitLab epic children** (the Epics REST API is deprecated). While `hasNextPage` is true,
-repeat with `children(first:100, after:"<endCursor>")`:
+**GitHub checkpoint integrity check** (verify both `author` AND `lastEditedBy` / edit history before trusting a resumed approval — another admin can edit a comment without changing `author`):
+
+```
+gh api graphql -f id=COMMENT_NODE_ID -f query='
+query($id:ID!){ node(id:$id){ ... on IssueComment { author{ login } lastEditedAt userContentEdits(first:5){ nodes{ editor{ login } editedAt } } } } }'
+```
+
+**GitLab epic children** (the Epics REST API is deprecated). Use the group path for
+group-level Epics, or the full `group/project` path for project-level work items. While
+`hasNextPage` is true, repeat with `children(first:100, after:"<endCursor>")`:
 
 ```
 glab api graphql -f query='
-query{ namespace(fullPath:"GROUP"){ workItems(iid:"N"){ nodes{ widgets{
+query{ namespace(fullPath:"GROUP_OR_PROJECT_PATH"){ workItems(iid:"N"){ nodes{ widgets{
   ... on WorkItemWidgetHierarchy{ children(first:100){
     pageInfo{ hasNextPage endCursor }
     nodes{ iid title state webUrl namespace{ fullPath } }
